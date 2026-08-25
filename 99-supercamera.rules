@@ -1,0 +1,5 @@
+# UseePlus / "Geek szitman supercamera" USB endoscope (i4season)
+# Allows non-root libusb access. Install on Linux / Raspberry Pi:
+#   sudo cp 99-supercamera.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2ce3", ATTRS{idProduct}=="3828", MODE="0666", TAG+="uaccess"

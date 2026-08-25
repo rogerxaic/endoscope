@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Virtualenv / tooling caches
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# Recorded output
+clips/
+*.mp4
+*.mkv
+
+# Captured stills (probecam.py -s / /snapshot.jpg)
+snapshot*.jpg
+sample.jpg
+
+# Local config / secrets (HA tokens, webhook URLs)
+.env
+*.local.yaml
+*.local.conf
+
+# Editor / OS cruft
+.DS_Store
+*.swp
+.vscode/
+.idea/
