@@ -1,0 +1,8 @@
+# sudo systemctl enable --now probecam-cleanup.timer
+[Unit]
+Description=Daily prune of probecam clips
+[Timer]
+OnCalendar=daily
+Persistent=true
+[Install]
+WantedBy=timers.target

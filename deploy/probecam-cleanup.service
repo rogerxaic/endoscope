@@ -1,0 +1,6 @@
+[Unit]
+Description=Prune probecam doorbell clips older than 14 days
+[Service]
+Type=oneshot
+User=pi
+ExecStart=/usr/bin/find /home/pi/probecam/clips -name 'doorbell-*.mp4' -mtime +14 -delete

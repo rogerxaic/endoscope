@@ -123,6 +123,68 @@ Alternative: a kernel module exists that does this natively —
 <https://github.com/ollyoid/useeplus-linux-v4l2-driver> — but the userspace
 route above needs no DKMS build and survives kernel upgrades.
 
+## Home Assistant — peephole camera
+
+`probecam_server.py` serves the probe over HTTP so HA consumes it as a stock
+MJPEG camera. Nothing is transcoded for live view: sensor MJPEG -> HTTP MJPEG
+-> HA MJPEG.
+
+    ./probecam_server.py --port-usb 4 --listen 0.0.0.0:8081
+
+| Endpoint | Purpose |
+|---|---|
+| `/stream.mjpeg` | multipart live stream — HA `mjpeg_url` |
+| `/snapshot.jpg` | single JPEG — HA `still_image_url`, push notifications |
+| `/record?seconds=N` | records a clip **on the Pi**, returns immediately (202) |
+| `/healthz` | `running=` / `clients=` / `frames=` / `error=` |
+
+The USB capture starts lazily on the first client and stops `--idle` seconds
+after the last disconnects, so the probe isn't lit 24/7. Cold start to first
+frame is ~1 s. Frames fan out to all clients from one USB stream — verified
+with 3 concurrent viewers + a recording + a snapshot, all served simultaneously.
+
+### Motion detection
+
+    ./probecam_server.py --motion --motion-threshold 4 --motion-record 20 \
+        --motion-webhook http://HA_IP:8123/api/webhook/peephole_motion
+
+Frame differencing on Pillow `draft()` decodes: libjpeg returns the 640x480
+JPEG already scaled to 80x60 grayscale, so detection costs almost nothing
+(~1800 fps of headroom measured, against a 12 fps source).
+
+| Flag | Meaning |
+|---|---|
+| `--motion-threshold` | mean pixel delta 0-255. **Static-scene baseline measures 0.6-1.0**, so 3-5 is sensitive, 8+ conservative |
+| `--motion-frames` | consecutive frames over threshold before firing (debounce) |
+| `--motion-cooldown` | seconds to ignore further motion after an event |
+| `--motion-record` | seconds of video to record per event (0 = off) |
+| `--motion-webhook` | POST `{"score":…,"at":…}` to an HA webhook |
+
+Watch `/motion` to tune: it reports the live score, event count and last hit.
+
+Caveat: `--motion` pins a subscriber, so the USB stream runs **continuously**
+rather than starting lazily. That's the cost of watching for movement.
+
+**Why recording lives on the Pi:** HA's `mjpeg` camera platform does not
+support `camera.record` — that needs the `stream` component, which wants
+RTSP/HLS rather than MJPEG. `camera.snapshot` *does* work.
+
+### Deploy
+
+    sudo apt install python3-usb libusb-1.0-0 ffmpeg
+    sudo cp 99-supercamera.rules /etc/udev/rules.d/
+    sudo udevadm control --reload-rules && sudo udevadm trigger
+    sudo cp deploy/probecam.service /etc/systemd/system/
+    sudo systemctl daemon-reload && sudo systemctl enable --now probecam
+    # optional: prune clips older than 14 days
+    sudo cp deploy/probecam-cleanup.* /etc/systemd/system/
+    sudo systemctl enable --now probecam-cleanup.timer
+
+Then paste `deploy/homeassistant.yaml` into your HA config, replacing `PI_IP`
+and `MOBILE`. It wires `switch.sonnette` to: record a 25 s clip, pop the live
+view on a dashboard, and push a notification with a still that opens the
+camera when tapped.
+
 ## Credits
 
 Protocol previously reverse-engineered from the Android APK by

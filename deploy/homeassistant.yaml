@@ -1,0 +1,170 @@
+# ============================================================================
+# probecam -> Home Assistant : USB peephole camera on switch.sonnette
+# ----------------------------------------------------------------------------
+# Replace PI_IP with the Raspberry Pi's address (give it a DHCP reservation),
+# and MOBILE with your companion-app service (Developer Tools > Actions,
+# search "notify." to find e.g. notify.mobile_app_pixel_8).
+#
+# Nothing is transcoded for live view: the sensor emits MJPEG, probecam_server
+# serves MJPEG, HA's mjpeg platform consumes MJPEG.
+# ============================================================================
+
+camera:
+  - platform: mjpeg
+    name: Peephole
+    mjpeg_url: http://PI_IP:8081/stream.mjpeg
+    still_image_url: http://PI_IP:8081/snapshot.jpg
+    verify_ssl: false
+
+# Recording runs on the Pi: HA's mjpeg platform does NOT support camera.record
+# (that needs the `stream` component, which requires RTSP/HLS, not MJPEG).
+rest_command:
+  peephole_record:
+    url: "http://PI_IP:8081/record?seconds={{ seconds | default(25) }}"
+    method: POST
+    timeout: 5
+
+# Drives the dashboard popup, and gives you something to test against.
+input_boolean:
+  doorbell_active:
+    name: Doorbell active
+    icon: mdi:bell-ring
+  peephole_motion:
+    name: Peephole motion latch
+    icon: mdi:motion-sensor
+
+# --- Motion -----------------------------------------------------------------
+# Run the server with:
+#   --motion --motion-threshold 4 --motion-record 20 \
+#   --motion-webhook http://HA_IP:8123/api/webhook/peephole_motion
+# Baseline noise on a static scene measures ~0.6-1.0, so 3-5 is sensitive and
+# 8+ is conservative. Tune by watching http://PI_IP:8081/motion .
+#
+# Motion detection pins the USB stream on continuously (no lazy start).
+
+template:
+  - binary_sensor:
+      - name: Peephole motion
+        unique_id: peephole_motion
+        device_class: motion
+        state: "{{ is_state('input_boolean.peephole_motion', 'on') }}"
+
+# Notice if the probe unplugs or the Pi dies.
+binary_sensor:
+  - platform: command_line
+    name: Peephole camera online
+    command: 'curl -sf --max-time 3 http://PI_IP:8081/healthz > /dev/null && echo ON || echo OFF'
+    payload_on: "ON"
+    payload_off: "OFF"
+    device_class: connectivity
+    scan_interval: 60
+
+# ---------------------------------------------------------------------------
+# automations.yaml
+# ---------------------------------------------------------------------------
+automation:
+  - alias: "Sonnette - peephole camera"
+    id: doorbell_peephole
+    mode: single          # ignore re-rings while already handling one
+    max_exceeded: silent
+    triggers:
+      - trigger: state
+        entity_id: switch.sonnette
+        to: "on"
+    actions:
+      # 1. Kick the recording off FIRST. This also powers up the USB stream,
+      #    so the camera is already warm (~1 s) by the time the push is built.
+      - action: rest_command.peephole_record
+        data:
+          seconds: 25
+
+      # 2. Light up the dashboard popup.
+      - action: input_boolean.turn_on
+        target: { entity_id: input_boolean.doorbell_active }
+
+      # 3. Push with a live still; tapping opens the camera.
+      - action: notify.MOBILE
+        data:
+          title: "🔔 Sonnette"
+          message: "Quelqu'un à la porte"
+          data:
+            # Android:
+            image: /api/camera_proxy/camera.peephole
+            clickAction: /lovelace/0
+            channel: Doorbell
+            importance: high
+            ttl: 0
+            priority: high
+            # iOS: swap the two lines above for:
+            # attachment: { url: /api/camera_proxy/camera.peephole, content-type: jpeg }
+            # url: /lovelace/0
+
+      # 4. Auto-clear the popup.
+      - delay: "00:01:00"
+      - action: input_boolean.turn_off
+        target: { entity_id: input_boolean.doorbell_active }
+
+  # Optional: if you run browser_mod, this pops the live view full-screen on a
+  # wall tablet instead of relying on the conditional card below.
+  - alias: "Sonnette - popup on tablet"
+    id: doorbell_popup_browsermod
+    triggers:
+      - trigger: state
+        entity_id: switch.sonnette
+        to: "on"
+    actions:
+      - action: browser_mod.popup
+        data:
+          title: Sonnette
+          size: wide
+          timeout: 60000            # ms
+          dismissable: true
+          content:
+            type: picture-entity
+            entity: camera.peephole
+            camera_view: live
+            show_state: false
+            show_name: false
+          browser_id:
+            - YOUR_TABLET_BROWSER_ID
+
+  - alias: "Peephole - motion detected"
+    id: peephole_motion
+    mode: single
+    triggers:
+      - trigger: webhook
+        webhook_id: peephole_motion
+        allowed_methods: [POST]
+        local_only: true          # Pi is on the LAN; keeps the webhook private
+    actions:
+      # The Pi is already recording the clip itself (--motion-record).
+      - action: input_boolean.turn_on
+        target: { entity_id: input_boolean.peephole_motion }
+      - action: notify.MOBILE
+        data:
+          title: "Mouvement - entrée"
+          message: "Motion score {{ trigger.json.score }}"
+          data:
+            image: /api/camera_proxy/camera.peephole
+            clickAction: /lovelace/0
+            channel: Motion
+            # Keep motion quieter than the doorbell itself:
+            importance: default
+      - delay: "00:00:30"
+      - action: input_boolean.turn_off
+        target: { entity_id: input_boolean.peephole_motion }
+
+# ---------------------------------------------------------------------------
+# Lovelace: conditional card (works without browser_mod)
+# ---------------------------------------------------------------------------
+# type: conditional
+# conditions:
+#   - condition: state
+#     entity: input_boolean.doorbell_active
+#     state: "on"
+# card:
+#   type: picture-entity
+#   entity: camera.peephole
+#   camera_view: live      # `live` = MJPEG stream, `auto` = stills only
+#   show_state: false
+#   show_name: false

@@ -1,0 +1,20 @@
+# Raspberry Pi deployment:
+#   sudo cp deploy/probecam.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now probecam
+[Unit]
+Description=probecam MJPEG server (USB peephole camera)
+After=network-online.target
+# needs: python3-usb libusb-1.0-0 ffmpeg
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/probecam
+# --port-usb pins a specific physical USB port; drop it if only one probe is attached.
+ExecStart=/usr/bin/python3 /home/pi/probecam/probecam_server.py --listen 0.0.0.0:8081 --idle 15
+Restart=always
+RestartSec=3
+# camera is only powered while a client is connected, so this can live 24/7
+[Install]
+WantedBy=multi-user.target
